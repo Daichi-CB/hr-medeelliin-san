@@ -106,7 +106,7 @@ async function onSubmit(e) {
   e.stopPropagation();  // маягтын өөрийн onsubmit="confirm(...)"-г доор орлуулна
   if (/confirm/.test(f.getAttribute('onsubmit') || '') && !confirm('Устгахдаа итгэлтэй байна уу?')) return;
   const action = f.getAttribute('action') || cur;
-  const fd = new FormData(f);
+  const fd = new FormData(f, e.submitter);  // дарсан товчны нэр (жишээ: add_slot) хамт явна
   if ((f.getAttribute('method') || 'get').toLowerCase() !== 'post')
     return navigate(action.split('?')[0] + '?' + new URLSearchParams(fd));
   if (f.enctype === 'multipart/form-data') {

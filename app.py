@@ -107,9 +107,9 @@ def letter(v):  # "Өөрийгөө хөгжүүлсэн байдал" хууд�
     return 'A' if n >= 91 else 'B' if n >= 81 else 'C' if n >= 70 else 'D' if n >= 60 else 'F'
 
 
-def biyiin_fields(n, dasgal):  # n дасгал тус бүрт: нэр, үзүүлэлт, оноо (тоог Тохиргоо хуудаснаас өөрчилнө)
+def biyiin_fields(n, dasgal):  # n дасгал тус бүрт: нэр, үзүүлэлт, оноо (маягтын "+ Дасгал нэмэх" товчоор нэмэгдэнэ)
     return [F('ognoo', 'Шалгалтын огноо', 'date')] + [
-        f for i in range(1, n + 1) for f in (F(f'd{i}', f'Дасгал {i}', opts=dasgal),
+        f for i in range(1, n + 1) for f in (F(f'd{i}', f'Дасгал {i}', 'combo', dasgal),
                                               F(f'd{i}_am', f'Дасгал {i}: үзүүлэлт (ам)'),
                                               F(f'd{i}_onoo', f'Дасгал {i}: оноо', 'num'))] + [
         F('biy', 'Биеийн зохистой харьцаа', opts=['Хангасан', 'Хангаагүй']), F('tailbar', 'Тайлбар')]
@@ -191,13 +191,12 @@ def apply_settings(con):
     """Тохиргоо хуудсанд хийсэн өөрчлөлтийг (дасгал, нэмэлт талбар) талбаруудын жагсаалтад оруулна."""
     global EMP, EMPF, GROUPS
     st = dict(con.execute('SELECT key, value FROM settings').fetchall())
-    dasgal = [x.strip() for x in st['dasgal'].splitlines() if x.strip()] if 'dasgal' in st else DASGAL
     extra = {}
     for r in con.execute('SELECT id, mod, label, kind, opts FROM custom_fields ORDER BY id'):
         opts = [o.strip() for o in (r[4] or '').split(',') if o.strip()]
         extra.setdefault(r[1], []).append(F(f'x{r[0]}', r[2], r[3], opts or None))
     for k, v in MODULES.items():
-        base = biyiin_fields(int(st.get('dasgal_n', 7)), dasgal) if k == 'biyiin' else BASE_FIELDS[k]
+        base = biyiin_fields(int(st.get('dasgal_n', 7)), DASGAL) if k == 'biyiin' else BASE_FIELDS[k]
         v['fields'] = base + extra.get(k, [])
     ex = extra.get('employees', [])
     EMP = BASE_EMP + ex
@@ -404,7 +403,9 @@ def head(title, sub='', actions=''):
 
 
 def form_page(fieldsets, back, extra=''):
-    return (f'<form class="f" method="post">{fieldsets}<div class="actions"><button>Хадгалах</button>'
+    # Enter дарахад маягтын эхний товч ажилладаг: "Дасгал нэмэх" биш "Хадгалах" ажиллахаар эхэнд нууж тавина
+    return (f'<form class="f" method="post"><button tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px">'
+            f'Хадгалах</button>{fieldsets}<div class="actions"><button>Хадгалах</button>'
             f'<a class="btn light" href="{back}">Болих</a></div></form>{extra}')
 
 
@@ -413,6 +414,10 @@ def field(f, val):
     v = '' if val is None else str(val)
     if kind == 'area':
         return f'<label class="wide">{h(label)}<textarea name="{name}">{h(v)}</textarea></label>'
+    if kind == 'combo':  # жагсаалтаас сонгох эсвэл шинэ утга бичих
+        dl = ''.join(f'<option value="{h(x)}">' for x in opts)
+        return (f'<label>{h(label)}<input name="{name}" value="{h(v)}" list="dl-{name}" placeholder="Сонгох эсвэл бичих">'
+                f'<datalist id="dl-{name}">{dl}</datalist></label>')
     if opts:
         choices = [''] + opts + ([v] if v and v not in opts else [])
         inp = f'<select name="{name}">' + ''.join(
@@ -421,6 +426,14 @@ def field(f, val):
         t = {'date': 'type="date"', 'num': 'type="number" step="any"'}.get(kind, 'type="text"')
         inp = f'<input {t} name="{name}" value="{h(v)}">'
     return f'<label>{h(label)}{inp}</label>'
+
+
+def add_slot(f):  # бие бялдрын сүүлийн дасгалын дараа "+ Дасгал нэмэх" товч
+    last = [x[0] for x in MODULES['biyiin']['fields'] if re.fullmatch(r'd\d+_onoo', x[0])][-1:]
+    if [f[0]] != last:
+        return ''
+    return (f'<div class="wide"><button class="light" name="add_slot" value="1" formnovalidate>'
+            f'{icon("plus", 16)}Дасгал нэмэх</button></div>')
 
 
 def table(headers, rows):
@@ -761,7 +774,7 @@ class App(BaseHTTPRequestHandler):
         cols = f' class="c{spec["cols"]}"' if spec['cols'] else ''
         fs = (f'<fieldset><legend>Албан хаагч</legend><label class="wide">Хэнд хамаарах вэ<select name="emp_id" required>'
               f'<option value=""></option>{opts}</select></label></fieldset>'
-              f'<fieldset{cols}><legend>Мэдээлэл</legend>{"".join(field(f, r.get(f[0])) for f in spec["fields"])}</fieldset>')
+              f'<fieldset{cols}><legend>Мэдээлэл</legend>{"".join(field(f, r.get(f[0])) + add_slot(f) for f in spec["fields"])}</fieldset>')
         self.show(spec['title'], head(('Шинэ бүртгэл: ' if id_ == 'new' else 'Засах: ') + spec['title']) +
                   (f'<p class="msg">{h(err)}</p>' if err else '') + form_page(fs, back, dl), back=back)
 
@@ -769,6 +782,13 @@ class App(BaseHTTPRequestHandler):
         spec = self.spec(mod)
         vals = {f[0]: self.form.get(f[0], '').strip() for f in spec['fields']}
         emp = self.form.get('emp_id', '')
+        if mod == 'biyiin' and self.form.get('add_slot'):  # бөглөсөн утгыг алдалгүй нэг дасгал нэмээд маягтыг буцаана
+            n = sum(1 for f in spec['fields'] if re.fullmatch(r'd\d+', f[0]))
+            if n >= 20:
+                return self.mod_form(mod, id_, {**vals, 'emp_id': emp}, '20-оос олон дасгал нэмэх боломжгүй.')
+            self.con.execute("INSERT OR REPLACE INTO settings VALUES('dasgal_n', ?)", (str(n + 1),))
+            apply_settings(self.con)
+            return self.mod_form(mod, id_, {**vals, 'emp_id': emp})
         if not emp.isdigit() or not self.con.execute('SELECT 1 FROM employees WHERE id=?', (emp,)).fetchone():
             return self.mod_form(mod, id_, {**vals, 'emp_id': emp}, 'Албан хаагчаа сонгоно уу.')
         if id_ != 'new':
@@ -870,7 +890,6 @@ class App(BaseHTTPRequestHandler):
         self.need_admin()
         st = dict(self.con.execute('SELECT key, value FROM settings').fetchall())
         n = st.get('dasgal_n', '7')
-        dasgal = st['dasgal'] if 'dasgal' in st else '\n'.join(DASGAL)
         rows = self.con.execute('SELECT * FROM custom_fields ORDER BY mod, id').fetchall()
         data = [[h(SECTIONS.get(r['mod'], r['mod'])), h(r['label']), h(KINDS.get(r['kind'], r['kind'])), h(r['opts']),
                  del_btn(f'/settings/field/{r["id"]}/delete', 'Хасах')] for r in rows]
@@ -880,7 +899,7 @@ class App(BaseHTTPRequestHandler):
                   (f'<p class="msg">{h(err)}</p>' if err else '') + f'''<form class="f" method="post"><fieldset>
 <legend>Бие бялдрын шалгалт</legend>
 <label>Нэг шалгалтад хэдэн дасгал (1–20)<input type="number" name="dasgal_n" min="1" max="20" required value="{h(n)}"></label>
-<label class="wide">Дасгалын нэрсийн жагсаалт (мөр бүрт нэг дасгал)<textarea name="dasgal" rows="10">{h(dasgal)}</textarea></label>
+<p class="sub wide" style="margin:0">Дасгал нэмэхдээ бие бялдрын маягтын "+ Дасгал нэмэх" товчийг ашиглахад хангалттай. Энд зөвхөн тоог багасгана.</p>
 </fieldset><div class="actions"><button>Хадгалах</button></div></form>
 <div class="sec-t">Нэмэлт талбарууд</div>
 <p class="sub">Хасвал маягтаас алга болно. Өмнө оруулсан мэдээлэл мэдээллийн санд хадгалагдаж үлдэнэ.</p>''' +
@@ -898,7 +917,7 @@ class App(BaseHTTPRequestHandler):
         if not n.isdigit() or not 1 <= int(n) <= 20:
             return self.settings('Дасгалын тоо 1-ээс 20 хооронд байна.')
         self.con.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',
-                             [('dasgal_n', n), ('dasgal', self.form.get('dasgal', '').strip())])
+                             [('dasgal_n', n)])
         apply_settings(self.con)
         self.redirect('/settings')
 

@@ -38,9 +38,11 @@ post('/m/biyiin/new/edit', {'emp_id': '1', 'ognoo': '2026-12-01', 'd1_onoo': '63
 assert '71.5' in get('/m/biyiin') and 'Дунд' in get('/m/biyiin')      # (63+100)/2 - 10 = 71.5
 
 # Тохиргоо: 8 дахь дасгал, шинэ дасгалын нэр, нэмэлт талбар (программист шаардлагагүй)
-post('/settings', {'dasgal_n': '8', 'dasgal': 'Сууж босох\nУсанд сэлэх'})
-f = get('/m/biyiin/new/edit?emp=1')
-assert 'name="d8_onoo"' in f and 'name="d9_onoo"' not in f and 'Усанд сэлэх' in f
+# маягт дээрх "+ Дасгал нэмэх": бөглөсөн утга алдагдахгүй, бүртгэл хадгалагдахгүй
+f = post('/m/biyiin/new/edit?emp=1', {'emp_id': '1', 'd1': 'Шинэ нэртэй дасгал', 'd1_onoo': '55', 'add_slot': '1'})
+assert 'name="d8_onoo"' in f and 'name="d9_onoo"' not in f and 'value="Шинэ нэртэй дасгал"' in f and 'value="55"' in f
+assert 'list="dl-d1"' in f and 'Сууж босох' in f and f.count('name="add_slot"') == 1
+assert app.db().execute('SELECT COUNT(*) FROM biyiin').fetchone()[0] == 1
 post('/m/biyiin/new/edit', {'emp_id': '1', 'ognoo': '2026-12-02', 'd1_onoo': '70', 'd8': 'Усанд сэлэх', 'd8_onoo': '90'})
 assert '80' in get('/m/biyiin')                                    # (70+90)/2 = 80: 8 дахь дасгал тооцоонд орно
 post('/settings/field', {'mod': 'employees', 'label': 'Жолооны үнэмлэх', 'kind': 'text', 'opts': 'B, C'})
@@ -50,7 +52,7 @@ post('/emp/1/edit', {**EMP1, 'x1': 'C'})
 assert 'Нэмэлт мэдээлэл' in get('/emp/1') and 'Жолооны үнэмлэх' in get('/csv/emp')
 post('/settings/field/1/delete', {})
 assert 'Жолооны үнэмлэх' not in get('/emp/1/edit')
-assert 'хооронд байна' in post('/settings', {'dasgal_n': '0', 'dasgal': ''})   # буруу тоо хадгалагдахгүй
+assert 'хооронд байна' in post('/settings', {'dasgal_n': '0'})   # буруу тоо хадгалагдахгүй
 assert 'name="d8_onoo"' in get('/m/biyiin/new/edit?emp=1')
 post('/m/uureg/new/edit', {'emp_id': '1', 'haruul_onoo': '95', 'erguul_onoo': '85'})
 assert '>90<' in get('/m/uureg')
