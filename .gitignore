@@ -1,0 +1,11 @@
+# Жинхэнэ мэдээлэл: хэзээ ч GitHub-д оруулахгүй
+hr.db
+hr.db-*
+uploads/
+*_backup_*.zip
+# Бүтээгдсэн файлууд
+dist/
+demo/
+build/
+__pycache__/
+*.spec
