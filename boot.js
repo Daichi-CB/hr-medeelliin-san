@@ -26,12 +26,20 @@ def handle(method, path, body, ctype, cookie):
 let py, handle, cookie = '', cur = '/';
 const sync = load => new Promise((ok, no) => py.FS.syncfs(load, e => e ? no(e) : ok()));
 
+const step = s => { const b = document.getElementById('boot'); if (b) b.firstChild.textContent = s; };
+
 async function start() {
-  py = await loadPyodide();
+  const slow = setTimeout(() => document.getElementById('boot')?.insertAdjacentHTML('beforeend',
+    '<br><small>Удаан байна: ~16 МБ татаж байгаа тул интернэт удаан бол 1–2 минут болно.</small>'), 30000);
+  step('1/3 Python ачаалж байна (~16 МБ, анх удаа л татна)…');
+  py = await loadPyodide({ indexURL: new URL('pyodide/', location.href).href });
+  step('2/3 Нэмэлт сан ачаалж байна…');
   await py.loadPackage(['sqlite3', 'hashlib']);  // hashlib: pbkdf2_hmac (нууц үг) OpenSSL-тэй тусдаа багц
+  step('3/3 Мэдээлэл нээж байна…');
   py.FS.mkdirTree('/data');
   py.FS.mount(py.FS.filesystems.IDBFS, {}, '/data');
   await sync(true);
+  clearTimeout(slow);
   if (!py.FS.analyzePath('/data/hr.db').exists)
     py.FS.writeFile('/data/hr.db', new Uint8Array(await (await fetch('demo.db')).arrayBuffer()));
   py.FS.writeFile('/home/pyodide/app.py', await (await fetch('app.py')).text());
