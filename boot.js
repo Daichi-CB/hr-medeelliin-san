@@ -43,7 +43,8 @@ async function start() {
   clearTimeout(slow);
   if (!py.FS.analyzePath('/data/hr.db').exists)
     py.FS.writeFile('/data/hr.db', new Uint8Array(await (await fetch('demo.db')).arrayBuffer()));
-  py.FS.writeFile('/home/pyodide/app.py', await (await fetch('app.py')).text());
+  for (const f of ['app.py', 'icons.py'])
+    py.FS.writeFile('/home/pyodide/' + f, await (await fetch(f)).text());
   py.runPython(SHIM);
   handle = py.globals.get('handle');
   await sync(false);

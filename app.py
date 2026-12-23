@@ -5,6 +5,8 @@ import sys, tempfile, threading, time, traceback, urllib.parse, webbrowser, zipf
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from icons import IMG
+
 BASE = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(__file__))
 DATA = os.environ.get('HR_DATA', BASE)
 DB, UP = os.path.join(DATA, 'hr.db'), os.path.join(DATA, 'uploads')
@@ -60,7 +62,6 @@ assert sorted(n for _, ns in GROUPS for n in ns) == sorted(EMPF), 'GROUPS бүх
 # Lucide icon set (ISC license), 24x24 stroke
 ICONS = {
     'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-    'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
     'briefcase': '<rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
     'swap': '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
     'cap': '<path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/><path d="M22 10v6"/>',
@@ -73,9 +74,6 @@ ICONS = {
     'trend': '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
     'shield': '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
     'note': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-    'chart': '<path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/>',
-    'key': '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
-    'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><path d="M12 15V3"/>',
     'search': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
     'chev': '<path d="m9 18 6-6-6-6"/>',
     'plus': '<path d="M12 5v14"/><path d="M5 12h14"/>',
@@ -315,6 +313,7 @@ display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center
 .tile small{color:var(--muted);font-size:12px}
 .ico{width:48px;height:48px;border-radius:12px;background:var(--blue-l);color:var(--blue);display:grid;place-items:center;flex:none}
 .ico.sm{width:32px;height:32px;border-radius:8px}
+.tile .ico{width:72px;height:72px;border-radius:16px}.ico.img{background:none}.ico.img img{width:72px;height:72px}
 .hero{background:#fff;border:1px solid var(--line);border-radius:14px;padding:26px;display:flex;flex-wrap:wrap;gap:20px;
 align-items:center;justify-content:space-between}
 .search{display:flex;gap:8px;flex:1;min-width:280px;max-width:540px}.search input{flex:1;padding:11px 14px;font-size:15px}
@@ -587,22 +586,24 @@ class App(BaseHTTPRequestHandler):
         stats = ''.join(f'<div class="stat"><b>{v or 0}</b><span>{t}</span></div>'
                         for v, t in zip(s, ['Нийт албан хаагч', 'Идэвхтэй', 'Эрэгтэй', 'Эмэгтэй']))
         tiles = lambda items: '<div class="tiles">' + ''.join(
-            f'<a class="tile" href="{u}"><span class="ico">{icon(i)}</span><b>{h(t)}</b><small>{h(d)}</small></a>'
+            f'<a class="tile" href="{u}">'
+            + (f'<span class="ico img"><img src="{IMG[i]}" alt=""></span>' if i in IMG else f'<span class="ico">{icon(i, 34)}</span>')
+            + f'<b>{h(t)}</b><small>{h(d)}</small></a>'
             for u, i, t, d in items) + '</div>'
-        main_ = [('/emp', 'users', 'Албан хаагчид', 'Нэгдсэн бүртгэл')]
+        main_ = [('/emp', 'emp', 'Албан хаагчид', 'Нэгдсэн бүртгэл')]
         if self.can_edit():
-            main_.append(('/emp/new/edit', 'user-plus', 'Шинэ албан хаагч', 'Ерөнхий мэдээлэл, паспорт, анкет'))
-        main_.append(('/report', 'chart', 'Удирдлагын тайлан', 'Нас, хүйс, боловсролоор'))
+            main_.append(('/emp/new/edit', 'emp_new', 'Шинэ албан хаагч', 'Ерөнхий мэдээлэл, паспорт, анкет'))
+        main_.append(('/report', 'report', 'Удирдлагын тайлан', 'Нас, хүйс, боловсролоор'))
         body = (f'<div class="hero"><div><h1>Хүний нөөцийн мэдээллийн сан</h1><p class="sub">Сайн байна уу, {h(self.u[0])}</p></div>'
                 f'<form class="search" action="/emp"><input name="q" placeholder="Албан хаагч хайх: нэр, регистр, паспорт">'
                 f'<button>{icon("search", 18)}Хайх</button></form></div><div class="stats">{stats}</div>'
                 f'<div class="sec-t">Үндсэн</div>{tiles(main_)}<div class="sec-t">Бүртгэлүүд</div>'
-                + tiles([(f'/m/{k}', MOD_ICON[k], v['title'], f'{cnt(k)} бүртгэл') for k, v in MODULES.items()]))
+                + tiles([(f'/m/{k}', k, v['title'], f'{cnt(k)} бүртгэл') for k, v in MODULES.items()]))
         if self.u[1] == 'admin':
             body += '<div class="sec-t">Тохиргоо</div>' + tiles([
-                ('/users', 'key', 'Хэрэглэгчид', 'Нэвтрэх эрх олгох, хасах'),
+                ('/users', 'users', 'Хэрэглэгчид', 'Нэвтрэх эрх олгох, хасах'),
                 ('/settings', 'settings', 'Талбар, дасгал', 'Шинэ талбар, дасгал нэмэх'),
-                ('/backup', 'download', 'Нөөц хуулбар татах', 'Бүх өгөгдлийг хадгалах')])
+                ('/backup', 'backup', 'Нөөц хуулбар татах', 'Бүх өгөгдлийг хадгалах')])
         self.show('Нүүр', body)
 
     # ---------- албан хаагч ----------

@@ -25,6 +25,7 @@ assert 'буруу' in post('/login', {'username': 'admin', 'password': 'x'})
 assert 'Анхны нууц үгийг' in post('/login', {'username': 'admin', 'password': 'admin'})
 assert 'солигдлоо' in post('/password', {'old': 'admin', 'new': 'secret1', 'new2': 'secret1'})
 assert 'Удирдлагын тайлан' in get('/')
+assert get('/').count('data:image/webp') == 17                     # цэсний 17 зурган icon
 
 EMP1 = {'ner': 'Батболд', 'etseg_ner': 'Дорж', 'salbar': 'Штаб', 'tsol': 'Хошууч',
         'huis': 'Эрэгтэй', 'torson': '1980-05-01', 'tolov': 'Идэвхтэй', 'passport': 'E1234567',
