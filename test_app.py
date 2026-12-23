@@ -1,5 +1,5 @@
 # Өөрийгөө шалгах тест: python test_app.py
-import http.cookiejar, os, sys, tempfile, threading, urllib.parse, urllib.request
+import http.cookiejar, os, sys, tempfile, threading, urllib.error, urllib.parse, urllib.request
 
 os.environ['HR_DATA'] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -71,6 +71,20 @@ req = urllib.request.Request(B + '/emp/1/upload', body, {'Content-Type': f'multi
 assert 'анкет.pdf' in op.open(req).read().decode()
 assert op.open(B + '/file/1').read() == b'%PDF-1.4 test'
 
+# профайл зураг: зөвхөн жинхэнэ зураг, солих, устгах
+def photo(data):
+    b = (f'--{bd}\r\nContent-Disposition: form-data; name="photo"; filename="p.jpg"\r\n\r\n').encode() + data + f'\r\n--{bd}--\r\n'.encode()
+    try:
+        return op.open(urllib.request.Request(B + '/emp/1/photo', b, {'Content-Type': f'multipart/form-data; boundary={bd}'})).read().decode()
+    except urllib.error.HTTPError as e:
+        return e.read().decode()
+assert 'Зураг оруулах' in get('/emp/1')
+assert 'Зөвхөн JPG, PNG' in photo(b'<script>alert(1)</script>')    # зураг биш файл орохгүй
+assert 'data:image/png;base64,iVBORw0KG' in photo(b'\x89PNG\r\n\x1a\n' + b'x' * 50)
+assert 'data:image/jpeg;base64,' in photo(b'\xff\xd8\xff' + b'y' * 50) and 'Зураг солих' in get('/emp/1')
+assert 'Зураг оруулах' in post('/emp/1/photo/delete', {}) and 'data:image/jpeg' not in get('/emp/1')
+photo(b'\xff\xd8\xff' + b'z' * 50)                                    # доор албан хаагчтай хамт устах ёстой
+
 # зөвхөн харах эрхтэй хэрэглэгч засаж чадахгүй
 post('/users', {'username': 'harah', 'password': 'harah1', 'role': 'viewer'})
 assert op.open(B + '/backup').read()[:2] == b'PK'
@@ -85,4 +99,5 @@ assert 'Батболд' in get('/emp')
 
 post('/emp/1/delete', {})
 assert 'Бүртгэл алга' in get('/m/biyiin')                         # дэд бүртгэл хамт устна
+assert app.db().execute('SELECT COUNT(*) FROM photos').fetchone()[0] == 0   # зураг хамт устна
 print('БҮХ ШАЛГАЛТ АМЖИЛТТАЙ')

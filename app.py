@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Хүний нөөцийн мэдээллийн сан: дотоод сүлжээний вэб программ. Зөвхөн Python-ы стандарт сан ашиглана."""
-import csv, datetime, email.parser, email.policy, hashlib, html, io, os, re, secrets, socket, sqlite3
+import base64, csv, datetime, email.parser, email.policy, hashlib, html, io, os, re, secrets, socket, sqlite3
 import sys, tempfile, threading, time, traceback, urllib.parse, webbrowser, zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -247,6 +247,8 @@ def init_db():
     con.execute('CREATE TABLE IF NOT EXISTS employees(id INTEGER PRIMARY KEY, updated TEXT)')
     con.execute('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, emp_id INTEGER REFERENCES employees(id) '
                 'ON DELETE CASCADE, name TEXT, stored TEXT, uploaded TEXT)')
+    con.execute('CREATE TABLE IF NOT EXISTS photos(emp_id INTEGER PRIMARY KEY REFERENCES employees(id) '
+                'ON DELETE CASCADE, mime TEXT, data BLOB)')
     con.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)')
     for t in MODULES:
         con.execute(f'CREATE TABLE IF NOT EXISTS {t}(id INTEGER PRIMARY KEY, emp_id INTEGER NOT NULL '
@@ -256,6 +258,26 @@ def init_db():
         con.execute('INSERT INTO users VALUES(?,?,?)', ('admin', hash_pw('admin'), 'admin'))
     con.commit()
     con.close()
+
+
+MAX_PHOTO = 5 * 1024 * 1024
+# Сонгосон зургийг хөтөч дотор 600px JPEG болгож багасгаад шууд илгээнэ (утасны 5-8MB зураг ~80KB болно)
+SHRINK_JS = ("const i=this,f=i.files[0];if(!f)return;const im=new Image();"
+             "im.onload=()=>{const s=Math.min(1,600/Math.max(im.width,im.height)),c=document.createElement('canvas');"
+             "c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);"
+             "c.toBlob(b=>{const d=new DataTransfer();d.items.add(new File([b],'photo.jpg',{type:'image/jpeg'}));"
+             "i.files=d.files;i.form.requestSubmit()},'image/jpeg',.85)};"
+             "im.onerror=()=>i.form.requestSubmit();im.src=window.URL.createObjectURL(f)")  # onchange дотор URL нь document.URL болдог
+
+
+def image_mime(b):  # файлын эхний байтаар жинхэнэ зураг эсэхийг шалгана
+    if b[:3] == b'\xff\xd8\xff':
+        return 'image/jpeg'
+    if b[:8] == b'\x89PNG\r\n\x1a\n':
+        return 'image/png'
+    if b[:4] == b'RIFF' and b[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
 
 
 def parse_multipart(ctype, body):
@@ -305,7 +327,9 @@ align-items:center;justify-content:space-between}
 .profile{display:flex;gap:18px;align-items:center;flex-wrap:wrap}.profile .meta{flex:1;min-width:220px}
 .avatar{width:64px;height:64px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;
 font-size:22px;font-weight:600;flex:none}
-.avatar.sm{width:30px;height:30px;font-size:12px}.who-cell{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.avatar.sm{width:30px;height:30px;font-size:12px}.avatar{overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover}
+.profile .avatar{width:96px;height:96px;font-size:30px}.photo-f{display:flex;gap:8px;margin-top:10px}
+.photo-f label.btn{cursor:pointer}.who-cell{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;background:#eef1f5;color:var(--muted);font-weight:500}
 .badge.ok{background:#e3f4ea;color:var(--green)}.badge.warn{background:#fdecea;color:var(--red)}
 dl.info{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px 22px;margin:0}
@@ -443,6 +467,7 @@ ROUTES = [
     ('GET', r'/emp', 'emp_list'), ('GET', r'/emp/(\d+)', 'emp_view'),
     ('GET', r'/emp/(new|\d+)/edit', 'emp_form'), ('POST', r'/emp/(new|\d+)/edit', 'emp_save'),
     ('POST', r'/emp/(\d+)/delete', 'emp_delete'), ('POST', r'/emp/(\d+)/upload', 'upload'),
+    ('POST', r'/emp/(\d+)/photo', 'photo_save'), ('POST', r'/emp/(\d+)/photo/delete', 'photo_delete'),
     ('GET', r'/file/(\d+)', 'file_get'), ('POST', r'/file/(\d+)/delete', 'file_delete'),
     ('GET', r'/m/(\w+)', 'mod_list'), ('GET', r'/m/(\w+)/(new|\d+)/edit', 'mod_form'),
     ('POST', r'/m/(\w+)/(new|\d+)/edit', 'mod_save'), ('POST', r'/m/(\w+)/(\d+)/delete', 'mod_delete'),
@@ -640,8 +665,15 @@ class App(BaseHTTPRequestHandler):
             for f in files])
         up = (f'<form class="bar noprint" style="margin:14px 0 0" method="post" action="/emp/{id_}/upload" enctype="multipart/form-data">'
               f'<input type="file" name="file" required accept="{",".join(sorted(ALLOWED))}"><button class="light">Байршуулах</button></form>') if ed else ''
-        out = [f'<div class="card profile"><div class="avatar">{h(initials(r["etseg_ner"], r["ner"]))}</div><div class="meta">'
-               f'<h1>{h(name)}</h1><p class="sub">{meta} {badge(r["tolov"])}</p></div><div class="bar noprint" style="margin:0">{acts}</div></div>',
+        p = self.con.execute('SELECT mime, data FROM photos WHERE emp_id=?', (id_,)).fetchone()
+        av = (f'<img src="data:{p["mime"]};base64,{base64.b64encode(p["data"]).decode()}" alt="Зураг">' if p
+              else h(initials(r['etseg_ner'], r['ner'])))
+        pf = (f'<div class="photo-f noprint"><form method="post" action="/emp/{id_}/photo" enctype="multipart/form-data">'
+              f'<label class="btn small light">{"Зураг солих" if p else "Зураг оруулах"}'
+              f'<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" hidden onchange="{SHRINK_JS}"></label></form>'
+              + (del_btn(f'/emp/{id_}/photo/delete', 'Зураг устгах') if p else '') + '</div>') if ed else ''
+        out = [f'<div class="card profile"><div class="avatar">{av}</div><div class="meta">'
+               f'<h1>{h(name)}</h1><p class="sub">{meta} {badge(r["tolov"])}</p>{pf}</div><div class="bar noprint" style="margin:0">{acts}</div></div>',
                f'<div class="cols2"><div>{cards[0]}{cards[2]}</div><div>{cards[1]}'
                f'<div class="card"><h3>Анкет, хавсралт файл</h3>{fl}{up}</div></div></div>{"".join(cards[3:])}',
                '<div class="sec-t">Бүртгэлүүд</div>']
@@ -699,6 +731,24 @@ class App(BaseHTTPRequestHandler):
         with open(os.path.join(UP, stored), 'wb') as fh:
             fh.write(data)
         self.con.execute('INSERT INTO files(emp_id,name,stored,uploaded) VALUES(?,?,?,?)', (id_, name, stored, now()))
+        self.con.commit()
+        self.redirect(f'/emp/{id_}')
+
+    def photo_save(self, id_):
+        self.one('SELECT id FROM employees WHERE id=?', id_)
+        f = self.form.get('photo')
+        data = f[1] if isinstance(f, tuple) else b''
+        mime = image_mime(data)
+        if not mime:
+            raise HttpError(400, 'Зөвхөн JPG, PNG зураг оруулна.')
+        if len(data) > MAX_PHOTO:
+            raise HttpError(400, 'Зураг хэт том байна (5MB-аас ихгүй).')
+        self.con.execute('INSERT OR REPLACE INTO photos VALUES(?,?,?)', (id_, mime, data))
+        self.con.commit()
+        self.redirect(f'/emp/{id_}')
+
+    def photo_delete(self, id_):
+        self.con.execute('DELETE FROM photos WHERE emp_id=?', (id_,))
         self.con.commit()
         self.redirect(f'/emp/{id_}')
 
