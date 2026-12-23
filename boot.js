@@ -31,6 +31,7 @@ const step = s => { const b = document.getElementById('boot'); if (b) b.firstChi
 async function start() {
   const slow = setTimeout(() => document.getElementById('boot')?.insertAdjacentHTML('beforeend',
     '<br><small>Удаан байна: ~16 МБ татаж байгаа тул интернэт удаан бол 1–2 минут болно.</small>'), 30000);
+  navigator.storage?.persist?.();  // хөтөч зай гаргахдаа энэ сайтын мэдээллийг автоматаар бүү устга
   step('1/3 Python ачаалж байна (~16 МБ, анх удаа л татна)…');
   py = await loadPyodide({ indexURL: new URL('pyodide/', location.href).href });
   step('2/3 Нэмэлт сан ачаалж байна…');

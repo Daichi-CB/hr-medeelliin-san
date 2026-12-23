@@ -26,18 +26,41 @@ assert 'Анхны нууц үгийг' in post('/login', {'username': 'admin', 
 assert 'солигдлоо' in post('/password', {'old': 'admin', 'new': 'secret1', 'new2': 'secret1'})
 assert 'Удирдлагын тайлан' in get('/')
 
-html = post('/emp/new/edit', {'ner': 'Батболд', 'etseg_ner': 'Дорж', 'salbar': 'Штаб', 'tsol': 'Хошууч',
-                              'huis': 'Эрэгтэй', 'torson': '1980-05-01', 'tolov': 'Идэвхтэй', 'passport': 'E1234567',
-                              'bolovsrol': 'Магистр', 'namtar': '<script>x</script>'})
+EMP1 = {'ner': 'Батболд', 'etseg_ner': 'Дорж', 'salbar': 'Штаб', 'tsol': 'Хошууч',
+        'huis': 'Эрэгтэй', 'torson': '1980-05-01', 'tolov': 'Идэвхтэй', 'passport': 'E1234567',
+        'bolovsrol': 'Магистр', 'namtar': '<script>x</script>'}
+html = post('/emp/new/edit', EMP1)
 assert 'E1234567' in html and '<script>x' not in html and '&lt;script&gt;' in html   # XSS хамгаалалт
 assert 'заавал' in post('/emp/new/edit', {'ner': ''})
 
 post('/m/biyiin/new/edit', {'emp_id': '1', 'ognoo': '2026-12-01', 'd1_onoo': '63', 'd2_onoo': '100', 'biy': 'Хангаагүй'})
 assert '71.5' in get('/m/biyiin') and 'Дунд' in get('/m/biyiin')      # (63+100)/2 - 10 = 71.5
+
+# Тохиргоо: 8 дахь дасгал, шинэ дасгалын нэр, нэмэлт талбар (программист шаардлагагүй)
+post('/settings', {'dasgal_n': '8', 'dasgal': 'Сууж босох\nУсанд сэлэх'})
+f = get('/m/biyiin/new/edit?emp=1')
+assert 'name="d8_onoo"' in f and 'name="d9_onoo"' not in f and 'Усанд сэлэх' in f
+post('/m/biyiin/new/edit', {'emp_id': '1', 'ognoo': '2026-12-02', 'd1_onoo': '70', 'd8': 'Усанд сэлэх', 'd8_onoo': '90'})
+assert '80' in get('/m/biyiin')                                    # (70+90)/2 = 80: 8 дахь дасгал тооцоонд орно
+post('/settings/field', {'mod': 'employees', 'label': 'Жолооны үнэмлэх', 'kind': 'text', 'opts': 'B, C'})
+post('/settings/field', {'mod': 'biyiin', 'label': 'Жин (кг)', 'kind': 'num', 'opts': ''})
+assert 'Жолооны үнэмлэх' in get('/emp/1/edit') and 'Жин (кг)' in get('/m/biyiin/new/edit?emp=1')
+post('/emp/1/edit', {**EMP1, 'x1': 'C'})
+assert 'Нэмэлт мэдээлэл' in get('/emp/1') and 'Жолооны үнэмлэх' in get('/csv/emp')
+post('/settings/field/1/delete', {})
+assert 'Жолооны үнэмлэх' not in get('/emp/1/edit')
+assert 'хооронд байна' in post('/settings', {'dasgal_n': '0', 'dasgal': ''})   # буруу тоо хадгалагдахгүй
+assert 'name="d8_onoo"' in get('/m/biyiin/new/edit?emp=1')
 post('/m/uureg/new/edit', {'emp_id': '1', 'haruul_onoo': '95', 'erguul_onoo': '85'})
 assert '>90<' in get('/m/uureg')
 post('/m/turshlaga/new/edit', {'emp_id': '1', 'baiguullaga': 'Хилийн 0123 дугаар анги', 'at_angilal': 'ТТ', 'orson': '2004'})
 assert '0123 дугаар анги' in get('/emp/1')
+# Буцах холбоос: логик эцэг хуудас руу
+assert 'class="back noprint" href="/emp"' in get('/emp/1')
+assert 'class="back noprint" href="/emp/1"' in get('/emp/1/edit')
+assert 'class="back noprint" href="/"' in get('/report')
+assert 'class="back noprint" href="/emp/1#turshlaga"' in get('/m/turshlaga/new/edit?emp=1')
+assert 'class="back' not in get('/')
 assert 'Албан хаагчаа сонгоно' in post('/m/hel/new/edit', {'emp_id': '999'})
 assert 'Батболд' in get('/emp?q=Штаб') and 'Батболд' not in get('/emp?q=zzz')
 

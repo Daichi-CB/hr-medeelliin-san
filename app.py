@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Хүний нөөцийн мэдээллийн сан: дотоод сүлжээний вэб программ. Зөвхөн Python-ы стандарт сан ашиглана."""
 import csv, datetime, email.parser, email.policy, hashlib, html, io, os, re, secrets, socket, sqlite3
-import sys, threading, time, traceback, urllib.parse, webbrowser, zipfile
+import sys, tempfile, threading, time, traceback, urllib.parse, webbrowser, zipfile
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -9,8 +9,12 @@ BASE = os.path.dirname(sys.executable if getattr(sys, 'frozen', False) else os.p
 DATA = os.environ.get('HR_DATA', BASE)
 DB, UP = os.path.join(DATA, 'hr.db'), os.path.join(DATA, 'uploads')
 PORT = int(os.environ.get('HR_PORT', 8000))
+# zip дотроос шууд ажиллуулбал Windows түр хавтсанд задалж, дахин асахад мэдээлэл устна
+IN_TEMP = os.path.normcase(os.path.abspath(DATA)).startswith(os.path.normcase(os.path.abspath(tempfile.gettempdir())))
 MAX_BODY = 30 * 1024 * 1024
 ALLOWED = {'.pdf', '.jpg', '.jpeg', '.png', '.doc', '.docx', '.xls', '.xlsx'}
+TEMP_MSG = ('<p class="msg">АНХААР: Программ түр хавтаснаас ажиллаж байна. Компьютер унтарч асахад мэдээлэл '
+            'УСТАНА. Программыг zip-ээс гаргаж D:\\HR хавтсанд хуулаад тэндээсээ ажиллуулна уу.</p>')
 SESS = {}  # token -> (username, role, expires)
 ROLES = {'admin': 'Админ', 'editor': 'Засварлагч', 'viewer': 'Зөвхөн харах'}
 
@@ -75,6 +79,8 @@ ICONS = {
     'search': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
     'chev': '<path d="m9 18 6-6-6-6"/>',
     'plus': '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    'back': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    'settings': '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
 }
 MOD_ICON = {'turshlaga': 'briefcase', 'tomilgoo': 'swap', 'surgalt': 'cap', 'hel': 'lang', 'tsol': 'star', 'shagnal': 'award',
             'sahilga': 'alert', 'zan': 'smile', 'biyiin': 'activity', 'hogjil': 'trend', 'uureg': 'shield', 'temdeglel': 'note'}
@@ -103,8 +109,16 @@ def letter(v):  # "Өөрийгөө хөгжүүлсэн байдал" хууд�
     return 'A' if n >= 91 else 'B' if n >= 81 else 'C' if n >= 70 else 'D' if n >= 60 else 'F'
 
 
+def biyiin_fields(n, dasgal):  # n дасгал тус бүрт: нэр, үзүүлэлт, оноо (тоог Тохиргоо хуудаснаас өөрчилнө)
+    return [F('ognoo', 'Шалгалтын огноо', 'date')] + [
+        f for i in range(1, n + 1) for f in (F(f'd{i}', f'Дасгал {i}', opts=dasgal),
+                                              F(f'd{i}_am', f'Дасгал {i}: үзүүлэлт (ам)'),
+                                              F(f'd{i}_onoo', f'Дасгал {i}: оноо', 'num'))] + [
+        F('biy', 'Биеийн зохистой харьцаа', opts=['Хангасан', 'Хангаагүй']), F('tailbar', 'Тайлбар')]
+
+
 def calc_biyiin(r):  # Excel: AVERAGE(оноонууд) + (биеийн харьцаа хангаагүй бол -10)
-    sc = [n for i in range(1, 8) if (n := num(r[f'd{i}_onoo'])) is not None]
+    sc = [n for f in MODULES['biyiin']['fields'] if re.fullmatch(r'd\d+_onoo', f[0]) and (n := num(r[f[0]])) is not None]
     if not sc:
         return ['', '', '']
     t = sum(sc) / len(sc) + (-10 if r['biy'] == 'Хангаагүй' else 0)
@@ -154,11 +168,7 @@ MODULES = {
         F('ognoo', 'Судалгааны огноо', 'date'),
         F('hev', 'Зан төлвийн хэв маяг', opts=['Сангвиник', 'Холерик', 'Флегматик', 'Меланхолик']),
         F('tailbar', 'Тайлбар')]),
-    'biyiin': M('Бие бялдрын шалгалт', [F('ognoo', 'Шалгалтын огноо', 'date')] + [
-        f for i in range(1, 8) for f in (F(f'd{i}', f'Дасгал {i}', opts=DASGAL),
-                                          F(f'd{i}_am', f'Дасгал {i}: үзүүлэлт (ам)'),
-                                          F(f'd{i}_onoo', f'Дасгал {i}: оноо', 'num'))] + [
-        F('biy', 'Биеийн зохистой харьцаа', opts=['Хангасан', 'Хангаагүй']), F('tailbar', 'Тайлбар')],
+    'biyiin': M('Бие бялдрын шалгалт', biyiin_fields(7, DASGAL),
         show=['ognoo', 'biy'], calc=(['Ерөнхий оноо', 'Дүн', 'Дүгнэлт'], calc_biyiin), cols=3),
     'hogjil': M('Өөрийгөө хөгжүүлсэн байдал', [
         F('surgalt', 'Хамрагдсан сургалт'), F('anh', 'Анхны үнэлгээ (тоон)', 'num'),
@@ -171,6 +181,36 @@ MODULES = {
         calc=([l + ': үсгэн' for _, l in DUTY] + ['Ерөнхий үнэлгээ', 'Ерөнхий (үсгэн)'], calc_uureg), cols=2),
     'temdeglel': M('Тусгай тэмдэглэл', [F('ognoo', 'Огноо', 'date'), F('temdeglel', 'Тэмдэглэл', 'area')]),
 }
+
+
+BASE_EMP, BASE_GROUPS = EMP, GROUPS
+BASE_FIELDS = {k: v['fields'] for k, v in MODULES.items()}
+KINDS = {'text': 'Текст', 'num': 'Тоо', 'date': 'Огноо', 'area': 'Урт текст'}
+SECTIONS = {'employees': 'Албан хаагчийн үндсэн мэдээлэл', **{k: v['title'] for k, v in MODULES.items()}}
+
+
+def apply_settings(con):
+    """Тохиргоо хуудсанд хийсэн өөрчлөлтийг (дасгал, нэмэлт талбар) талбаруудын жагсаалтад оруулна."""
+    global EMP, EMPF, GROUPS
+    st = dict(con.execute('SELECT key, value FROM settings').fetchall())
+    dasgal = [x.strip() for x in st['dasgal'].splitlines() if x.strip()] if 'dasgal' in st else DASGAL
+    extra = {}
+    for r in con.execute('SELECT id, mod, label, kind, opts FROM custom_fields ORDER BY id'):
+        opts = [o.strip() for o in (r[4] or '').split(',') if o.strip()]
+        extra.setdefault(r[1], []).append(F(f'x{r[0]}', r[2], r[3], opts or None))
+    for k, v in MODULES.items():
+        base = biyiin_fields(int(st.get('dasgal_n', 7)), dasgal) if k == 'biyiin' else BASE_FIELDS[k]
+        v['fields'] = base + extra.get(k, [])
+    ex = extra.get('employees', [])
+    EMP = BASE_EMP + ex
+    EMPF = {f[0]: f for f in EMP}
+    GROUPS = BASE_GROUPS + ([('Нэмэлт мэдээлэл', [f[0] for f in ex])] if ex else [])
+    for t, fields in {'employees': EMP, **{k: v['fields'] for k, v in MODULES.items()}}.items():
+        have = {r[1] for r in con.execute(f'PRAGMA table_info({t})')}
+        for f in fields:  # шинэ талбар нэмэгдвэл хуучин өгөгдлийг хадгалаад багана нэмнэ
+            if f[0] not in have:
+                con.execute(f'ALTER TABLE {t} ADD COLUMN {f[0]} TEXT')
+    con.commit()
 
 
 class HttpError(Exception):
@@ -228,14 +268,12 @@ def init_db():
     con.execute('CREATE TABLE IF NOT EXISTS employees(id INTEGER PRIMARY KEY, updated TEXT)')
     con.execute('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, emp_id INTEGER REFERENCES employees(id) '
                 'ON DELETE CASCADE, name TEXT, stored TEXT, uploaded TEXT)')
-    for t, fields in {'employees': EMP, **{k: v['fields'] for k, v in MODULES.items()}}.items():
-        if t != 'employees':
-            con.execute(f'CREATE TABLE IF NOT EXISTS {t}(id INTEGER PRIMARY KEY, emp_id INTEGER NOT NULL '
-                        f'REFERENCES employees(id) ON DELETE CASCADE, updated TEXT)')
-        have = {r[1] for r in con.execute(f'PRAGMA table_info({t})')}
-        for f in fields:  # шинэ талбар нэмэгдвэл хуучин өгөгдлийг хадгалаад багана нэмнэ
-            if f[0] not in have:
-                con.execute(f'ALTER TABLE {t} ADD COLUMN {f[0]} TEXT')
+    con.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)')
+    con.execute('CREATE TABLE IF NOT EXISTS custom_fields(id INTEGER PRIMARY KEY, mod TEXT, label TEXT, kind TEXT, opts TEXT)')
+    for t in MODULES:
+        con.execute(f'CREATE TABLE IF NOT EXISTS {t}(id INTEGER PRIMARY KEY, emp_id INTEGER NOT NULL '
+                    f'REFERENCES employees(id) ON DELETE CASCADE, updated TEXT)')
+    apply_settings(con)
     if not con.execute('SELECT 1 FROM users').fetchone():
         con.execute('INSERT INTO users VALUES(?,?,?)', ('admin', hash_pw('admin'), 'admin'))
     con.commit()
@@ -266,6 +304,7 @@ a{color:var(--blue)}header{background:var(--blue-d)}
 .top a,.top .who{color:#d6e2f2;text-decoration:none;padding:8px 12px;border-radius:8px}
 .top nav a:hover,.top nav a.on{background:rgba(255,255,255,.12);color:#fff}.top .who{font-size:13px}
 main{max-width:1280px;margin:28px auto 60px;padding:0 24px}
+a.back{display:inline-flex;align-items:center;gap:6px;margin-bottom:14px;color:var(--blue);font-weight:600;text-decoration:none}a.back:hover{text-decoration:underline}
 h1{font-size:24px;margin:0;font-weight:600}.sub{color:var(--muted);margin:4px 0 0}
 .sec-t{font-size:13px;color:var(--muted);margin:30px 0 12px;font-weight:600}
 .head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
@@ -332,18 +371,19 @@ button.danger{background:#fff;color:var(--red);border-color:#f0c4bf}button.dange
 NAV = [('/', 'Нүүр'), ('/emp', 'Албан хаагчид'), ('/report', 'Тайлан')]
 
 
-def page(title, body, u=None, cur=''):
+def page(title, body, u=None, cur='', back=None):
     nav = ''
     if u:
         links = ''.join(f'<a class="{"on" if (p == "/" and cur == "/") or (p != "/" and cur.startswith(p)) else ""}" '
                         f'href="{p}">{t}</a>' for p, t in NAV)
         nav = (f'<nav>{links}</nav><span class="who">{h(u[0])} · {h(ROLES.get(u[1], u[1]))}</span>'
                f'<a href="/password">Нууц үг</a><a href="/logout">Гарах</a>')
+    back_link = f'<a class="back noprint" href="{h(back)}">{icon("back", 16)}Буцах</a>' if back else ''
     return (f'<!DOCTYPE html><html lang="mn"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1"><title>{h(title)}</title><style>{CSS}</style></head>'
             f'<body onbeforeprint="document.querySelectorAll(\'details\').forEach(d=>d.open=true)">'
             f'<header><div class="top"><a class="brand" href="/">Хүний нөөцийн мэдээллийн сан</a>{nav}</div></header>'
-            f'<main>{body}</main></body></html>')
+            f'<main>{back_link}{body}</main></body></html>')
 
 
 def initials(etseg, ner):
@@ -415,6 +455,8 @@ ROUTES = [
     ('POST', r'/m/(\w+)/(new|\d+)/edit', 'mod_save'), ('POST', r'/m/(\w+)/(\d+)/delete', 'mod_delete'),
     ('GET', r'/report', 'report'), ('GET', r'/csv/(\w+)', 'csv_export'),
     ('GET', r'/users', 'users'), ('POST', r'/users', 'users_add'), ('POST', r'/users/(\w+)/delete', 'user_delete'),
+    ('GET', r'/settings', 'settings'), ('POST', r'/settings', 'settings_save'),
+    ('POST', r'/settings/field', 'field_add'), ('POST', r'/settings/field/(\d+)/delete', 'field_delete'),
     ('GET', r'/password', 'password_form'), ('POST', r'/password', 'password_save'), ('GET', r'/backup', 'backup'),
 ]
 
@@ -434,8 +476,11 @@ class App(BaseHTTPRequestHandler):
     def redirect(self, url, headers=()):
         self.send('', 303, headers=[('Location', url), *headers])
 
-    def show(self, title, body, code=200):
-        self.send(page(title, body, self.u, urllib.parse.urlsplit(self.path).path), code)
+    def show(self, title, body, code=200, back=None):
+        path = urllib.parse.urlsplit(self.path).path.rstrip('/') or '/'
+        if back is None and self.u and path != '/':  # хүний хуудас → жагсаалт, бусад → нүүр
+            back = path.rsplit('/', 1)[0] if re.fullmatch(r'/emp/\d+', path) else '/'
+        self.send(page(title, body, self.u, path, back), code)
 
     def do_GET(self):
         self.route('GET')
@@ -523,7 +568,7 @@ class App(BaseHTTPRequestHandler):
             err = '<p class="msg">Нэвтрэх нэр эсвэл нууц үг буруу байна.</p>'
         self.send(page('Нэвтрэх', f'''<div class="login"><div class="card" style="padding:32px">
 <span class="ico">{icon("users")}</span><h1 style="margin-top:16px">Нэвтрэх</h1>
-<p class="sub">Хүний нөөцийн мэдээллийн сан</p><form class="stack" method="post">{err}
+<p class="sub">Хүний нөөцийн мэдээллийн сан</p>{TEMP_MSG if IN_TEMP else ''}<form class="stack" method="post">{err}
 <label>Нэвтрэх нэр<input name="username" required autofocus></label>
 <label>Нууц үг<input type="password" name="password" required></label>
 <button style="justify-content:center;padding:11px">Нэвтрэх</button></form></div></div>'''))
@@ -556,6 +601,7 @@ class App(BaseHTTPRequestHandler):
         if self.u[1] == 'admin':
             body += '<div class="sec-t">Тохиргоо</div>' + tiles([
                 ('/users', 'key', 'Хэрэглэгчид', 'Нэвтрэх эрх олгох, хасах'),
+                ('/settings', 'settings', 'Талбар, дасгал', 'Шинэ талбар, дасгал нэмэх'),
                 ('/backup', 'download', 'Нөөц хуулбар татах', 'Бүх өгөгдлийг хадгалах')])
         self.show('Нүүр', body)
 
@@ -605,7 +651,7 @@ class App(BaseHTTPRequestHandler):
         out = [f'<div class="card profile"><div class="avatar">{h(initials(r["etseg_ner"], r["ner"]))}</div><div class="meta">'
                f'<h1>{h(name)}</h1><p class="sub">{meta} {badge(r["tolov"])}</p></div><div class="bar noprint" style="margin:0">{acts}</div></div>',
                f'<div class="cols2"><div>{cards[0]}{cards[2]}</div><div>{cards[1]}'
-               f'<div class="card"><h3>Анкет, хавсралт файл</h3>{fl}{up}</div></div></div>{cards[3]}',
+               f'<div class="card"><h3>Анкет, хавсралт файл</h3>{fl}{up}</div></div></div>{"".join(cards[3:])}',
                '<div class="sec-t">Бүртгэлүүд</div>']
         for k, spec in MODULES.items():
             show, labels = mod_cols(spec)
@@ -625,7 +671,7 @@ class App(BaseHTTPRequestHandler):
         fs = ''.join(f'<fieldset><legend>{h(t)}</legend>{"".join(field(EMPF[n], r.get(n)) for n in names)}</fieldset>'
                      for t, names in GROUPS)
         self.show(title, head(title, 'Зөвхөн "Өөрийн нэр" заавал. Бусдыг дараа нь нөхөж болно.') +
-                  (f'<p class="msg">{h(err)}</p>' if err else '') + form_page(fs, back))
+                  (f'<p class="msg">{h(err)}</p>' if err else '') + form_page(fs, back), back=back)
 
     def emp_save(self, id_):
         vals = {f[0]: self.form.get(f[0], '').strip() for f in EMP}
@@ -716,7 +762,7 @@ class App(BaseHTTPRequestHandler):
               f'<option value=""></option>{opts}</select></label></fieldset>'
               f'<fieldset{cols}><legend>Мэдээлэл</legend>{"".join(field(f, r.get(f[0])) for f in spec["fields"])}</fieldset>')
         self.show(spec['title'], head(('Шинэ бүртгэл: ' if id_ == 'new' else 'Засах: ') + spec['title']) +
-                  (f'<p class="msg">{h(err)}</p>' if err else '') + form_page(fs, back, dl))
+                  (f'<p class="msg">{h(err)}</p>' if err else '') + form_page(fs, back, dl), back=back)
 
     def mod_save(self, mod, id_):
         spec = self.spec(mod)
@@ -818,6 +864,59 @@ class App(BaseHTTPRequestHandler):
                     SESS.pop(t, None)
         self.redirect('/users')
 
+    # ---------- тохиргоо: дасгал, нэмэлт талбар ----------
+    def settings(self, err=''):
+        self.need_admin()
+        st = dict(self.con.execute('SELECT key, value FROM settings').fetchall())
+        n = st.get('dasgal_n', '7')
+        dasgal = st['dasgal'] if 'dasgal' in st else '\n'.join(DASGAL)
+        rows = self.con.execute('SELECT * FROM custom_fields ORDER BY mod, id').fetchall()
+        data = [[h(SECTIONS.get(r['mod'], r['mod'])), h(r['label']), h(KINDS.get(r['kind'], r['kind'])), h(r['opts']),
+                 del_btn(f'/settings/field/{r["id"]}/delete', 'Хасах')] for r in rows]
+        secs = ''.join(f'<option value="{k}">{h(v)}</option>' for k, v in SECTIONS.items())
+        kinds = ''.join(f'<option value="{k}">{v}</option>' for k, v in KINDS.items())
+        self.show('Талбар, дасгал', head('Талбар, дасгал', 'Программист шаардлагагүйгээр шинэ дасгал, талбар нэмнэ') +
+                  (f'<p class="msg">{h(err)}</p>' if err else '') + f'''<form class="f" method="post"><fieldset>
+<legend>Бие бялдрын шалгалт</legend>
+<label>Нэг шалгалтад хэдэн дасгал (1–20)<input type="number" name="dasgal_n" min="1" max="20" required value="{h(n)}"></label>
+<label class="wide">Дасгалын нэрсийн жагсаалт (мөр бүрт нэг дасгал)<textarea name="dasgal" rows="10">{h(dasgal)}</textarea></label>
+</fieldset><div class="actions"><button>Хадгалах</button></div></form>
+<div class="sec-t">Нэмэлт талбарууд</div>
+<p class="sub">Хасвал маягтаас алга болно. Өмнө оруулсан мэдээлэл мэдээллийн санд хадгалагдаж үлдэнэ.</p>''' +
+                  table(['Хэсэг', 'Талбарын нэр', 'Төрөл', 'Сонголтууд', ''], data) + f'''<div style="height:18px"></div>
+<form class="f" method="post" action="/settings/field"><fieldset><legend>Шинэ талбар нэмэх</legend>
+<label>Аль хэсэгт<select name="mod">{secs}</select></label>
+<label>Талбарын нэр<input name="label" required maxlength="100"></label>
+<label>Төрөл<select name="kind">{kinds}</select></label>
+<label>Сонголтууд (таслалаар, хоосон бол чөлөөт бичнэ)<input name="opts" placeholder="Жишээ: Тийм, Үгүй"></label>
+</fieldset><div class="actions"><button>Нэмэх</button></div></form>''')
+
+    def settings_save(self):
+        self.need_admin()
+        n = self.form.get('dasgal_n', '')
+        if not n.isdigit() or not 1 <= int(n) <= 20:
+            return self.settings('Дасгалын тоо 1-ээс 20 хооронд байна.')
+        self.con.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',
+                             [('dasgal_n', n), ('dasgal', self.form.get('dasgal', '').strip())])
+        apply_settings(self.con)
+        self.redirect('/settings')
+
+    def field_add(self):
+        self.need_admin()
+        f = {k: self.form.get(k, '').strip() for k in ('mod', 'label', 'kind', 'opts')}
+        if f['mod'] not in SECTIONS or f['kind'] not in KINDS or not 0 < len(f['label']) <= 100:
+            return self.settings('Хэсэг, төрлийг сонгож, талбарын нэрийг бичнэ үү.')
+        self.con.execute('INSERT INTO custom_fields(mod, label, kind, opts) VALUES(?,?,?,?)',
+                         (f['mod'], f['label'], f['kind'], f['opts']))
+        apply_settings(self.con)
+        self.redirect('/settings')
+
+    def field_delete(self, id_):
+        self.need_admin()
+        self.con.execute('DELETE FROM custom_fields WHERE id=?', (id_,))  # багана, мэдээлэл нь хэвээр үлдэнэ
+        apply_settings(self.con)
+        self.redirect('/settings')
+
     def password_form(self, err=''):
         first = '<p class="msg">Анхны нууц үгийг (admin) заавал сольж хадгална уу.</p>' if self.q.get('first') else ''
         msg = first + (f'<p class="msg">{h(err)}</p>' if err else '')
@@ -874,6 +973,10 @@ def main():
     print(f' Энэ компьютерээс:      http://localhost:{PORT}')
     print(f' Бусад компьютерээс:    http://{lan_ip()}:{PORT}')
     print(' Энэ цонхыг ХААЖ БОЛОХГҮЙ. Хаавал программ зогсоно.')
+    print(f' Мэдээлэл хадгалагдах газар: {DATA}')
+    if IN_TEMP:
+        print('!' * 60 + '\n АНХААР: түр хавтаснаас ажиллаж байна, дахин асахад мэдээлэл УСТАНА.\n'
+              ' Программыг zip-ээс гаргаж D:\\HR хавтсанд хуулаад тэндээсээ ажиллуулна уу.\n' + '!' * 60)
     print('=' * 60)
     threading.Timer(1, webbrowser.open, [f'http://localhost:{PORT}']).start()
     srv.serve_forever()
