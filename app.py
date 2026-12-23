@@ -78,7 +78,6 @@ ICONS = {
     'chev': '<path d="m9 18 6-6-6-6"/>',
     'plus': '<path d="M12 5v14"/><path d="M5 12h14"/>',
     'back': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
-    'settings': '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
 }
 MOD_ICON = {'turshlaga': 'briefcase', 'tomilgoo': 'swap', 'surgalt': 'cap', 'hel': 'lang', 'tsol': 'star', 'shagnal': 'award',
             'sahilga': 'alert', 'zan': 'smile', 'biyiin': 'activity', 'hogjil': 'trend', 'uureg': 'shield', 'temdeglel': 'note'}
@@ -181,27 +180,10 @@ MODULES = {
 }
 
 
-BASE_EMP, BASE_GROUPS = EMP, GROUPS
-BASE_FIELDS = {k: v['fields'] for k, v in MODULES.items()}
-KINDS = {'text': 'Текст', 'num': 'Тоо', 'date': 'Огноо', 'area': 'Урт текст'}
-SECTIONS = {'employees': 'Албан хаагчийн үндсэн мэдээлэл', **{k: v['title'] for k, v in MODULES.items()}}
-
-
 def apply_settings(con):
-    """Тохиргоо хуудсанд хийсэн өөрчлөлтийг (дасгал, нэмэлт талбар) талбаруудын жагсаалтад оруулна."""
-    global EMP, EMPF, GROUPS
-    st = dict(con.execute('SELECT key, value FROM settings').fetchall())
-    extra = {}
-    for r in con.execute('SELECT id, mod, label, kind, opts FROM custom_fields ORDER BY id'):
-        opts = [o.strip() for o in (r[4] or '').split(',') if o.strip()]
-        extra.setdefault(r[1], []).append(F(f'x{r[0]}', r[2], r[3], opts or None))
-    for k, v in MODULES.items():
-        base = biyiin_fields(int(st.get('dasgal_n', 7)), DASGAL) if k == 'biyiin' else BASE_FIELDS[k]
-        v['fields'] = base + extra.get(k, [])
-    ex = extra.get('employees', [])
-    EMP = BASE_EMP + ex
-    EMPF = {f[0]: f for f in EMP}
-    GROUPS = BASE_GROUPS + ([('Нэмэлт мэдээлэл', [f[0] for f in ex])] if ex else [])
+    """Маягтын "+ Дасгал нэмэх"-ээр нэмэгдсэн дасгалын тоог бие бялдрын талбаруудад оруулна."""
+    row = con.execute("SELECT value FROM settings WHERE key='dasgal_n'").fetchone()
+    MODULES['biyiin']['fields'] = biyiin_fields(int(row[0]) if row else 7, DASGAL)
     for t, fields in {'employees': EMP, **{k: v['fields'] for k, v in MODULES.items()}}.items():
         have = {r[1] for r in con.execute(f'PRAGMA table_info({t})')}
         for f in fields:  # шинэ талбар нэмэгдвэл хуучин өгөгдлийг хадгалаад багана нэмнэ
@@ -266,7 +248,6 @@ def init_db():
     con.execute('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, emp_id INTEGER REFERENCES employees(id) '
                 'ON DELETE CASCADE, name TEXT, stored TEXT, uploaded TEXT)')
     con.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)')
-    con.execute('CREATE TABLE IF NOT EXISTS custom_fields(id INTEGER PRIMARY KEY, mod TEXT, label TEXT, kind TEXT, opts TEXT)')
     for t in MODULES:
         con.execute(f'CREATE TABLE IF NOT EXISTS {t}(id INTEGER PRIMARY KEY, emp_id INTEGER NOT NULL '
                     f'REFERENCES employees(id) ON DELETE CASCADE, updated TEXT)')
@@ -467,8 +448,6 @@ ROUTES = [
     ('POST', r'/m/(\w+)/(new|\d+)/edit', 'mod_save'), ('POST', r'/m/(\w+)/(\d+)/delete', 'mod_delete'),
     ('GET', r'/report', 'report'), ('GET', r'/csv/(\w+)', 'csv_export'),
     ('GET', r'/users', 'users'), ('POST', r'/users', 'users_add'), ('POST', r'/users/(\w+)/delete', 'user_delete'),
-    ('GET', r'/settings', 'settings'), ('POST', r'/settings', 'settings_save'),
-    ('POST', r'/settings/field', 'field_add'), ('POST', r'/settings/field/(\d+)/delete', 'field_delete'),
     ('GET', r'/password', 'password_form'), ('POST', r'/password', 'password_save'), ('GET', r'/backup', 'backup'),
 ]
 
@@ -615,7 +594,6 @@ class App(BaseHTTPRequestHandler):
         if self.u[1] == 'admin':
             body += '<div class="sec-t">Тохиргоо</div>' + tiles([
                 ('/users', 'users', 'Хэрэглэгчид', 'Нэвтрэх эрх олгох, хасах'),
-                ('/settings', 'settings', 'Талбар, дасгал', 'Шинэ талбар, дасгал нэмэх'),
                 ('/backup', 'backup', 'Нөөц хуулбар татах', 'Бүх өгөгдлийг хадгалах')])
         self.show('Нүүр', body)
 
@@ -884,58 +862,6 @@ class App(BaseHTTPRequestHandler):
                 if s[0] == un:
                     SESS.pop(t, None)
         self.redirect('/users')
-
-    # ---------- тохиргоо: дасгал, нэмэлт талбар ----------
-    def settings(self, err=''):
-        self.need_admin()
-        st = dict(self.con.execute('SELECT key, value FROM settings').fetchall())
-        n = st.get('dasgal_n', '7')
-        rows = self.con.execute('SELECT * FROM custom_fields ORDER BY mod, id').fetchall()
-        data = [[h(SECTIONS.get(r['mod'], r['mod'])), h(r['label']), h(KINDS.get(r['kind'], r['kind'])), h(r['opts']),
-                 del_btn(f'/settings/field/{r["id"]}/delete', 'Хасах')] for r in rows]
-        secs = ''.join(f'<option value="{k}">{h(v)}</option>' for k, v in SECTIONS.items())
-        kinds = ''.join(f'<option value="{k}">{v}</option>' for k, v in KINDS.items())
-        self.show('Талбар, дасгал', head('Талбар, дасгал', 'Программист шаардлагагүйгээр шинэ дасгал, талбар нэмнэ') +
-                  (f'<p class="msg">{h(err)}</p>' if err else '') + f'''<form class="f" method="post"><fieldset>
-<legend>Бие бялдрын шалгалт</legend>
-<label>Нэг шалгалтад хэдэн дасгал (1–20)<input type="number" name="dasgal_n" min="1" max="20" required value="{h(n)}"></label>
-<p class="sub wide" style="margin:0">Дасгал нэмэхдээ бие бялдрын маягтын "+ Дасгал нэмэх" товчийг ашиглахад хангалттай. Энд зөвхөн тоог багасгана.</p>
-</fieldset><div class="actions"><button>Хадгалах</button></div></form>
-<div class="sec-t">Нэмэлт талбарууд</div>
-<p class="sub">Хасвал маягтаас алга болно. Өмнө оруулсан мэдээлэл мэдээллийн санд хадгалагдаж үлдэнэ.</p>''' +
-                  table(['Хэсэг', 'Талбарын нэр', 'Төрөл', 'Сонголтууд', ''], data) + f'''<div style="height:18px"></div>
-<form class="f" method="post" action="/settings/field"><fieldset><legend>Шинэ талбар нэмэх</legend>
-<label>Аль хэсэгт<select name="mod">{secs}</select></label>
-<label>Талбарын нэр<input name="label" required maxlength="100"></label>
-<label>Төрөл<select name="kind">{kinds}</select></label>
-<label>Сонголтууд (таслалаар, хоосон бол чөлөөт бичнэ)<input name="opts" placeholder="Жишээ: Тийм, Үгүй"></label>
-</fieldset><div class="actions"><button>Нэмэх</button></div></form>''')
-
-    def settings_save(self):
-        self.need_admin()
-        n = self.form.get('dasgal_n', '')
-        if not n.isdigit() or not 1 <= int(n) <= 20:
-            return self.settings('Дасгалын тоо 1-ээс 20 хооронд байна.')
-        self.con.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',
-                             [('dasgal_n', n)])
-        apply_settings(self.con)
-        self.redirect('/settings')
-
-    def field_add(self):
-        self.need_admin()
-        f = {k: self.form.get(k, '').strip() for k in ('mod', 'label', 'kind', 'opts')}
-        if f['mod'] not in SECTIONS or f['kind'] not in KINDS or not 0 < len(f['label']) <= 100:
-            return self.settings('Хэсэг, төрлийг сонгож, талбарын нэрийг бичнэ үү.')
-        self.con.execute('INSERT INTO custom_fields(mod, label, kind, opts) VALUES(?,?,?,?)',
-                         (f['mod'], f['label'], f['kind'], f['opts']))
-        apply_settings(self.con)
-        self.redirect('/settings')
-
-    def field_delete(self, id_):
-        self.need_admin()
-        self.con.execute('DELETE FROM custom_fields WHERE id=?', (id_,))  # багана, мэдээлэл нь хэвээр үлдэнэ
-        apply_settings(self.con)
-        self.redirect('/settings')
 
     def password_form(self, err=''):
         first = '<p class="msg">Анхны нууц үгийг (admin) заавал сольж хадгална уу.</p>' if self.q.get('first') else ''

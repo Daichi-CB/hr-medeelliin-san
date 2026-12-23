@@ -37,7 +37,6 @@ assert 'заавал' in post('/emp/new/edit', {'ner': ''})
 post('/m/biyiin/new/edit', {'emp_id': '1', 'ognoo': '2026-12-01', 'd1_onoo': '63', 'd2_onoo': '100', 'biy': 'Хангаагүй'})
 assert '71.5' in get('/m/biyiin') and 'Дунд' in get('/m/biyiin')      # (63+100)/2 - 10 = 71.5
 
-# Тохиргоо: 8 дахь дасгал, шинэ дасгалын нэр, нэмэлт талбар (программист шаардлагагүй)
 # маягт дээрх "+ Дасгал нэмэх": бөглөсөн утга алдагдахгүй, бүртгэл хадгалагдахгүй
 f = post('/m/biyiin/new/edit?emp=1', {'emp_id': '1', 'd1': 'Шинэ нэртэй дасгал', 'd1_onoo': '55', 'add_slot': '1'})
 assert 'name="d8_onoo"' in f and 'name="d9_onoo"' not in f and 'value="Шинэ нэртэй дасгал"' in f and 'value="55"' in f
@@ -45,15 +44,8 @@ assert 'list="dl-d1"' in f and 'Сууж босох' in f and f.count('name="add
 assert app.db().execute('SELECT COUNT(*) FROM biyiin').fetchone()[0] == 1
 post('/m/biyiin/new/edit', {'emp_id': '1', 'ognoo': '2026-12-02', 'd1_onoo': '70', 'd8': 'Усанд сэлэх', 'd8_onoo': '90'})
 assert '80' in get('/m/biyiin')                                    # (70+90)/2 = 80: 8 дахь дасгал тооцоонд орно
-post('/settings/field', {'mod': 'employees', 'label': 'Жолооны үнэмлэх', 'kind': 'text', 'opts': 'B, C'})
-post('/settings/field', {'mod': 'biyiin', 'label': 'Жин (кг)', 'kind': 'num', 'opts': ''})
-assert 'Жолооны үнэмлэх' in get('/emp/1/edit') and 'Жин (кг)' in get('/m/biyiin/new/edit?emp=1')
-post('/emp/1/edit', {**EMP1, 'x1': 'C'})
-assert 'Нэмэлт мэдээлэл' in get('/emp/1') and 'Жолооны үнэмлэх' in get('/csv/emp')
-post('/settings/field/1/delete', {})
-assert 'Жолооны үнэмлэх' not in get('/emp/1/edit')
-assert 'хооронд байна' in post('/settings', {'dasgal_n': '0'})   # буруу тоо хадгалагдахгүй
-assert 'name="d8_onoo"' in get('/m/biyiin/new/edit?emp=1')
+assert 'name="d8_onoo"' in get('/m/biyiin/new/edit?emp=1')         # нэмсэн дасгал дараагийн маягтад үлдэнэ
+assert '/settings' not in get('/')                                 # "Талбар, дасгал" цэс хасагдсан
 post('/m/uureg/new/edit', {'emp_id': '1', 'haruul_onoo': '95', 'erguul_onoo': '85'})
 assert '>90<' in get('/m/uureg')
 post('/m/turshlaga/new/edit', {'emp_id': '1', 'baiguullaga': 'Хилийн 0123 дугаар анги', 'at_angilal': 'ТТ', 'orson': '2004'})
